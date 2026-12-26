@@ -8,8 +8,11 @@ import { resolveGrout13Fixture } from "./grout13-fixture.mjs";
 import { assertLocalArtifactHashes, readArtifactQualification } from "./facade-artifact-qualification.mjs";
 import { ensureFrontendDeps, launchBrowser, startStaticServer, stopServer } from "./smoke/smoke-server.mjs";
 
+import { installCadence, assertCadence } from "./fruit-shot-cadence.mjs";
+
+const CADENCE = process.env.FRUIT_SHOT_CADENCE || "natural";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const REPORT_ROOT = path.join(ROOT, "runtime-data", "screenshots", "facade-fruit-shot");
+const REPORT_ROOT = path.join(ROOT, "runtime-data", "screenshots", "facade-fruit-shot", `${process.env.SMOKE_BROWSER || "auto"}-${CADENCE}`);
 const PORT = 4520;
 const PHASER_GLOBAL_CDN = "https://cdn.jsdelivr.net/gh/phaserjs/phaser@v4.2.1/dist/phaser.min.js";
 const PHASER_MODULE_CDN = "https://cdn.jsdelivr.net/gh/phaserjs/phaser@v4.2.1/dist/phaser.esm.js";
@@ -284,13 +287,20 @@ try {
     for (const testCase of TEST_CASES) {
         const context = await launch.browser.newContext({
             viewport: { width: testCase.viewport.width, height: testCase.viewport.height },
-            deviceScaleFactor: testCase.viewport.deviceScaleFactor
+            deviceScaleFactor: testCase.viewport.deviceScaleFactor, hasTouch: true
         });
         const page = await context.newPage();
         const pageErrors = [];
         const consoleErrors = [];
+        const engineWarnings = [];
+        let injectingNativeCancel = false;
         page.on("pageerror", (error) => pageErrors.push(error.message));
         page.on("console", (message) => {
+            // Phaser 4.2.1 calls preventDefault on noncancelable native touchcancel.
+            // Bound this known engine diagnostic to the injected cancellation only.
+            if (injectingNativeCancel && message.text() === "Ignored attempt to cancel a touchcancel event with cancelable=false, for example because scrolling is in progress and cannot be interrupted.") {
+                engineWarnings.push(message.text()); return;
+            }
             if (message.type() === "error" && !message.text().startsWith("Failed to load resource:")) consoleErrors.push(message.text());
         });
         try {
@@ -305,6 +315,7 @@ try {
             }, testCase.proofName, { timeout: 20000 });
             let report = await page.evaluate((name) => window[name], testCase.proofName);
             assertProof(report, testCase);
+            await installCadence(page, CADENCE);
             await playOneShot(page, testCase);
             report = await page.evaluate((name) => window[name], testCase.proofName);
             assert.ok(report.shotsFired >= 1, testCase.name + " must accept a player shot");
@@ -318,13 +329,59 @@ try {
                 await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.5);
                 await page.waitForFunction((name) => window[name]?.restarts >= 1 && window[name]?.state === "running", testCase.proofName, { timeout: 10000 });
             }
+            await page.evaluate(name => window[name].forceGameOver(), testCase.proofName);
+            const restartBefore = await page.evaluate(name => window[name].restarts, testCase.proofName);
+            await page.keyboard.down("Space");
+            await page.waitForFunction(({ name, count }) => window[name].restarts === count + 1,
+                { name: testCase.proofName, count: restartBefore });
+            const shotsAfterRestart = await page.evaluate(name => window[name].shotsFired, testCase.proofName);
+            await page.keyboard.down("Space");
+            const heldFrame = await page.evaluate(() => window.GM.runtime.state.frameId);
+            await page.waitForFunction(frame => window.GM.runtime.state.frameId > frame + 1, heldFrame);
+            assert.equal(await page.evaluate(name => window[name].shotsFired, testCase.proofName), shotsAfterRestart, "Held restart key cannot also fire");
+            await page.keyboard.up("Space");
+            await page.keyboard.down("Space");
+            await page.waitForFunction(({ name, before }) => window[name].shotsFired === before + 1, { name: testCase.proofName, before: shotsAfterRestart });
+            await page.keyboard.down("Space");
+            await page.keyboard.up("Space");
+            assert.equal(await page.evaluate(name => window[name].shotsFired, testCase.proofName), shotsAfterRestart + 1, "One action per keyboard edge");
+            await page.evaluate(name => window[name].forceGameOver(), testCase.proofName);
+            const cancelledRestart = await page.evaluate(name => window[name].restarts, testCase.proofName);
+            const cancelBox = await page.locator("canvas").boundingBox();
+            await page.mouse.move(cancelBox.x + cancelBox.width/2, cancelBox.y + cancelBox.height/2);
+            await page.mouse.down();
+            await page.waitForFunction(() => window.GM.input.primaryPointer()?.down === true);
+            await page.mouse.move(-20, -20);
+            await page.mouse.up();
+            const cancelFrame = await page.evaluate(() => window.GM.runtime.state.frameId);
+            await page.waitForFunction(frame => window.GM.runtime.state.frameId > frame + 1, cancelFrame);
+            assert.equal(await page.evaluate(name => window[name].restarts, testCase.proofName), cancelledRestart, "Outside release cancels restart");
+            await page.mouse.move(cancelBox.x + cancelBox.width/2, cancelBox.y + cancelBox.height/2);
+            await page.waitForFunction(() => window.GM.runtime.currentTime >= window.GM.runtime.state.inputGate.pausedUntil);
+            await page.keyboard.press("Enter");
+            await page.waitForFunction(({ name, before }) => window[name].restarts === before + 1, { name: testCase.proofName, before: cancelledRestart });
+            const cancelledShot = await page.evaluate(name => window[name].shotsFired, testCase.proofName);
+            const touch = await context.newCDPSession(page);
+            await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: cancelBox.x + cancelBox.width/2, y: cancelBox.y + cancelBox.height*.87, id: 1 }] });
+            await page.waitForFunction(() => window.GM.input.primaryPointer()?.down === true);
+            injectingNativeCancel = true;
+            await touch.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
+            const touchFrame = await page.evaluate(() => window.GM.runtime.state.frameId);
+            await page.waitForFunction(frame => window.GM.runtime.state.frameId > frame + 1, touchFrame);
+            assert.equal(await page.evaluate(name => window[name].shotsFired, testCase.proofName), cancelledShot, "Native touch cancellation never fires");
+            injectingNativeCancel = false;
+            assert.ok(engineWarnings.length <= 1, "At most one known Phaser touchcancel diagnostic");
+            await touch.detach();
+            const cadence = await assertCadence(page, CADENCE);
             assert.equal(await page.locator("canvas").count(), 1, testCase.name + " Fruit Shot should create one canvas");
             await assertViewportFit(page, testCase);
             assert.equal(pageErrors.length, 0, testCase.name + " page errors: " + pageErrors.join(" | "));
             assert.equal(consoleErrors.length, 0, testCase.name + " console errors: " + consoleErrors.join(" | "));
             const screenshot = "fruit-shot-" + testCase.name + ".png";
             await page.screenshot({ path: path.join(REPORT_ROOT, screenshot) });
-            results.push({ name: testCase.name, frames: report.frames, shotsFired: report.shotsFired, merges: report.merges, screenshot });
+            results.push({ name: testCase.name, cadence, frames: report.frames, shotsFired: report.shotsFired, merges: report.merges, screenshot, keyboard: true, outsideRelease: true, touchCancel: true, engineWarnings });
+            await page.evaluate(() => window.GM.phaser.game.destroy(true));
+            await page.waitForFunction(() => document.querySelectorAll("canvas").length === 0);
         } finally {
             await context.close();
         }
@@ -334,5 +391,5 @@ try {
     await stopServer(server);
 }
 
-fs.writeFileSync(path.join(REPORT_ROOT, "report.json"), JSON.stringify({ browser: launch.label, results }, null, 2) + "\n", "utf8");
+fs.writeFileSync(path.join(REPORT_ROOT, "report.json"), JSON.stringify({ browser: launch.identity, cadence: CADENCE, results }, null, 2) + "\n", "utf8");
 console.log("[ok] Fruit Shot all-in-one, Grout13, and modular playable browser proofs passed across Canvas, WebGL, phone, tablet, desktop, compact-fallback, and pinned-fallback lanes using " + launch.label + " with " + (HAS_LOCAL_GROUT ? "the " + GROUT_FIXTURE.source + " Grout13 fixture." : "the GitHub Grout13 CDN."));

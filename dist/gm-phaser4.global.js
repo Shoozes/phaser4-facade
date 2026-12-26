@@ -763,7 +763,11 @@
           consumeInputEvent(pointer, event);
           const samePointer = this.activePointerId !== null && this.activePointerId === pointerGateKey(pointer);
           if (!samePointer) return;
-          const canPress = samePointer && this.down && !this.api.input_blocked() && !this.api.curtain_active();
+          const cancelled = Boolean(
+            /** @type {{ wasCanceled?: boolean }} */
+            pointer?.wasCanceled
+          );
+          const canPress = samePointer && !cancelled && this.down && !this.api.input_blocked() && !this.api.curtain_active();
           this.down = false;
           this.activePointerId = null;
           if (!canPress) return;
@@ -1469,6 +1473,25 @@ ${details}`);
     "layerDepth"
   ]);
   var BLOCKED_CREATE_KEYS = /* @__PURE__ */ new Set(["__proto__", "prototype", "constructor"]);
+  function inInstance(state, inst, callback) {
+    const previous = state.currentInstance;
+    if (!previous) state.instanceError = null;
+    state.currentInstance = inst;
+    try {
+      return callback();
+    } catch (error) {
+      if (state.instanceError?.error !== error) {
+        state.instanceError = { error, instanceId: inst.id, objectDefinition: inst.object_index };
+      }
+      throw error;
+    } finally {
+      state.currentInstance = previous;
+    }
+  }
+  function runtimeInstanceErrorContext(state, error) {
+    const failure = state.instanceError;
+    return failure && failure.error === error ? { instanceId: failure.instanceId, objectDefinition: failure.objectDefinition } : { instanceId: null, objectDefinition: null };
+  }
   function isOwnedRuntimeInstance(state, target) {
     return Boolean(
       target && (typeof target === "object" || typeof target === "function") && state.instances.includes(target) && target[INSTANCE_OWNER] === state.instanceOwner
@@ -1507,13 +1530,12 @@ ${details}`);
     try {
       for (const inst of snapshot) {
         if (!inst.__active) continue;
-        state.currentInstance = inst;
-        stepRuntimeAlarms(state, api, inst);
-        if (!inst.__active) continue;
-        if (typeof inst.step === "function") inst.step.call(inst, api);
+        inInstance(state, inst, () => {
+          stepRuntimeAlarms(state, api, inst);
+          if (inst.__active && typeof inst.step === "function") inst.step.call(inst, api);
+        });
       }
     } finally {
-      state.currentInstance = null;
       state.instances = state.instances.filter((inst) => inst.__active);
     }
   }
@@ -1526,16 +1548,15 @@ ${details}`);
         const layerName = inst.layer || "Instances";
         const depth = Number.isFinite(Number(inst.layerDepth)) ? Number(inst.layerDepth) : state.layerRegistry instanceof Map && state.layerRegistry.has(layerName) ? state.layerRegistry.get(layerName) : void 0;
         if (typeof api.render_layer === "function") api.render_layer(layerName, depth);
-        state.currentInstance = inst;
         try {
-          if (typeof inst.draw === "function") inst.draw.call(inst, api);
+          inInstance(state, inst, () => {
+            if (typeof inst.draw === "function") inst.draw.call(inst, api);
+          });
         } finally {
-          state.currentInstance = null;
           if (typeof api.render_layer === "function") api.render_layer(previousLayer);
         }
       }
     } finally {
-      state.currentInstance = null;
       if (typeof api.render_layer === "function" && state.activeWorldLayer !== previousLayer) {
         api.render_layer(previousLayer);
       }
@@ -1573,15 +1594,14 @@ ${details}`);
       applyCreateVars(inst, createVars);
     }
     state.instances.push(inst);
-    state.currentInstance = inst;
     try {
-      if (typeof inst.create === "function") inst.create.call(inst, api);
+      inInstance(state, inst, () => {
+        if (typeof inst.create === "function") inst.create.call(inst, api);
+      });
     } catch (error) {
       inst.__active = false;
       state.instances = state.instances.filter((item) => item !== inst);
       throw error;
-    } finally {
-      state.currentInstance = null;
     }
     return inst;
   }
@@ -1590,7 +1610,9 @@ ${details}`);
     if (!isOwnedRuntimeInstance(state, target)) return;
     if (target.__active === false) return;
     target.__active = false;
-    if (typeof target.destroy === "function") target.destroy.call(target, api);
+    inInstance(state, target, () => {
+      if (typeof target.destroy === "function") target.destroy.call(target, api);
+    });
   }
   function runtimeInstanceExists(state, target) {
     if (!target) return false;
@@ -1607,7 +1629,7 @@ ${details}`);
   }
   function setRuntimeAlarm(state, index, frames, inst) {
     const target = inst || state.currentInstance;
-    if (!target) return;
+    if (!isOwnedRuntimeInstance(state, target)) return;
     const numericIndex = Number(index);
     if (!Number.isInteger(numericIndex) || numericIndex < 0 || numericIndex >= ALARM_COUNT) return;
     const numericFrames = Number(frames);
@@ -2921,6 +2943,13 @@ ${details}`);
       };
       const onPointerUp = (pointer, localX, localY, event) => {
         consumeInputEvent(pointer, event);
+        if (
+          /** @type {{ wasCanceled?: boolean }} */
+          pointer?.wasCanceled
+        ) {
+          onPointerOut(pointer, localX, localY, event);
+          return;
+        }
         const samePointer = activePointerId !== null && activePointerId === pointerGateKey(pointer);
         if (!samePointer) return;
         activePointerId = null;
@@ -5636,6 +5665,10 @@ ${details}`);
     return {
       scene,
       cfg,
+      instanceError: (
+        /** @type {any} */
+        null
+      ),
       world: null,
       screen: null,
       worldGfx: null,
@@ -6001,6 +6034,7 @@ ${details}`);
         }
       }
       function runGameStep(deltaSec, phase) {
+        state.instanceError = null;
         try {
           if (typeof cfg.step === "function") cfg.step(api, deltaSec);
           api.stepInstances();
@@ -6010,8 +6044,7 @@ ${details}`);
               phase,
               frame: state.frameId,
               time: state.currentTime,
-              instanceId: state.currentInstance ? state.currentInstance.id : null,
-              objectDefinition: state.currentInstance ? state.currentInstance.object_index : null
+              ...runtimeInstanceErrorContext(state, error)
             });
           }
           throw error;
@@ -6218,10 +6251,20 @@ ${details}`);
             "pointerup",
             /** @param {any} pointer */
             ((pointer) => {
-              trackPointer(pointer, { released: true });
+              const record = trackPointer(pointer, { released: true });
               api.updatePointer(pointer);
               const button = buttonFromPointer(pointer);
               state.mouse.down[button] = false;
+              if (pointer.wasCanceled) {
+                api.release_pointer(pointer, void 0, true);
+                if (record) {
+                  record.released = false;
+                  record.active = false;
+                }
+                state.mouse.pressed[button] = false;
+                state.mouse.released[button] = false;
+                return;
+              }
               state.mouse.released[button] = true;
               if (api.input_blocked()) {
                 api.release_pointer(pointer, void 0, api.curtain_active());
@@ -6602,13 +6645,14 @@ ${details}`);
             }
             api.beginDraw();
             beginRuntimePerfSection(state, "draw");
+            state.instanceError = null;
             try {
               if (typeof cfg.draw === "function") cfg.draw(api);
               selectWorldLayer("world");
               api.drawInstances();
             } catch (error) {
               if (typeof cfg.onError === "function") {
-                cfg.onError(error, { phase: "draw", frame: state.frameId, time: state.currentTime });
+                cfg.onError(error, { phase: "draw", frame: state.frameId, time: state.currentTime, ...runtimeInstanceErrorContext(state, error) });
               }
               throw error;
             } finally {

@@ -9,7 +9,7 @@ import { bundleRuntimeSource } from "./esbuild-runtime.mjs";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const RUNTIME_ROOT = ROOT;
 const SRC_DIR = path.join(ROOT, "src");
-const DIST_DIR = path.join(ROOT, "dist");
+const DIST_DIR = process.env.FACADE_DIST_ROOT ? path.resolve(process.env.FACADE_DIST_ROOT) : path.join(ROOT, "dist");
 const TYPES_SOURCE = path.join(ROOT, "types", "gm-phaser4.d.ts");
 const INSTALL_TYPES_SOURCE = path.join(ROOT, "types", "gm-phaser4.install.d.ts");
 const PACKAGE_JSON = path.join(ROOT, "package.json");

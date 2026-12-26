@@ -14,8 +14,9 @@ import { execFileSync } from "node:child_process";
 export function readArtifactQualification(packageRoot) {
     const manifestPaths = [
         path.join(packageRoot, "docs", "artifact-qualification.json"),
-        path.resolve(packageRoot, "..", "..", "..", "docs", "facade", "artifact-qualification.json")
-    ];
+        fs.existsSync(path.join(packageRoot, ".facade-source.json"))
+            ? path.resolve(packageRoot, "..", "..", "..", "docs", "facade", "artifact-qualification.json") : null
+    ].filter(Boolean);
     const manifestPath = manifestPaths.find((candidate) => fs.existsSync(candidate));
     if (manifestPath) return JSON.parse(fs.readFileSync(manifestPath, "utf8"));
     const configuredCommit = String(process.env.FACADE_PUBLIC_COMMIT || "").trim();

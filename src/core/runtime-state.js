@@ -13,6 +13,7 @@ export function createRuntimeState(scene, cfg) {
     return {
         scene,
         cfg,
+        instanceError: /** @type {any} */ (null),
         world: null,
         screen: null,
         worldGfx: null,

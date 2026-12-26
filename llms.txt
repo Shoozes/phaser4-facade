@@ -38,3 +38,5 @@
 - `GM.grout13.addPayload()` and `addFontPayload()` are the delivery path;
   `compileGrout13Atlas()` is optional authoring capability. Replacement and
   asset/font disposal are transactional and idempotent.
+
+Local proof: npm run verify:fast, npm run verify:generated, and explicit SMOKE_BROWSER=chrome/edge npm run verify:browser. Generate changes intentionally with npm run generate. Fruit Shot uses input() for transient edges; step() owns fixed simulation. A template snapshot is read-only until qualified canonical synchronization.

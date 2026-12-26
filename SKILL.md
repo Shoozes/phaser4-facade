@@ -14,8 +14,9 @@ the reusable `phaser4-facade` runtime.
 import "phaser4-facade";
 ```
 
-- The global browser bundle is available at `phaser4-facade/global.min.js`
-  after a consumer release workflow:
+- The global browser bundle is available at `phaser4-facade/global.min.js`.
+  This development example follows mutable `@main`; releases must use an exact
+  qualified commit or the verified local bundle:
 
 ```html
 <script src="https://cdn.jsdelivr.net/gh/phaserjs/phaser@v4.2.1/dist/phaser.min.js"></script>
@@ -68,6 +69,9 @@ The package build is generated from `src/` and checked in two stages:
    (module/global/minified × WebGL/Canvas × Phaser 4.2.1)
 3. `scripts/test-runtime-reproducibility.mjs` — deterministic dist drift check
 
-Run `npm run verify` from this package for all stages. Browser fixtures live
+Generate intentionally with `npm run generate`; verification never silently repairs generated drift.
+Run `npm run verify` from this package for all stages. For qualification, select
+`SMOKE_BROWSER=chrome` and `SMOKE_BROWSER=edge` explicitly; use
+`node scripts/qualify-local.mjs` for controlled input cadence. Browser fixtures live
 under `tests/browser/`. The host template remains the integration consumer and
 must continue to pass the repository verification gate.

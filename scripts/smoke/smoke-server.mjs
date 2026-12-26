@@ -7,6 +7,7 @@ import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import net from "node:net";
+import { measureUiControls } from "./control-geometry.mjs";
 import path from "node:path";
 
 const SERVER_TIMEOUT_MS = 30000;
@@ -77,17 +78,27 @@ function shouldFallbackToIndex(request, requestedPath) {
     return path.extname(requestedPath) === "" || accept.includes("text/html");
 }
 
+function isPrivateStaticPath(relativePath) {
+    return relativePath.split(/[\\/]+/).some((segment) => segment.startsWith(".") || segment.toLowerCase() === "gt.txt");
+}
+
 export function startStaticServer(rootDir, port, options = {}) {
     const fallbackPath = String(options.fallbackPath || "index.html");
-    if (!fs.existsSync(path.join(rootDir, fallbackPath))) {
+    const resolvedRoot = path.resolve(rootDir);
+    if (!fs.existsSync(path.join(resolvedRoot, fallbackPath))) {
         throw new Error(`Static smoke target is missing fallback ${fallbackPath}: ${rootDir}`);
     }
 
-    const resolvedRoot = path.resolve(rootDir);
+    const realRoot = fs.realpathSync(resolvedRoot);
+    const isContainedRealPath = (candidate) => {
+        const relative = path.relative(realRoot, candidate);
+        return relative === "" || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+    };
     const server = http.createServer((request, response) => {
-        const requestUrl = new URL(request.url || "/", `http://${request.headers.host || "127.0.0.1"}`);
+        response.setHeader("X-Content-Type-Options", "nosniff");
         let decoded;
         try {
+            const requestUrl = new URL(request.url || "/", "http://127.0.0.1");
             decoded = decodeURIComponent(requestUrl.pathname);
         } catch {
             response.writeHead(400);
@@ -99,22 +110,64 @@ export function startStaticServer(rootDir, port, options = {}) {
         const filePath = path.resolve(rootDir, requestedPath);
         const relativePath = path.relative(resolvedRoot, filePath);
 
-        if (relativePath.startsWith("..") || path.isAbsolute(relativePath)) {
-            response.writeHead(403);
+        if (relativePath.startsWith("..") || path.isAbsolute(relativePath) || isPrivateStaticPath(relativePath)) {
+            response.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
             response.end("Forbidden");
             return;
         }
 
-        const fileExists = fs.existsSync(filePath) && fs.statSync(filePath).isFile();
+        let fileExists = false;
+        let realFilePath = filePath;
+        try {
+            realFilePath = fs.realpathSync(filePath);
+            if (!isContainedRealPath(realFilePath) || isPrivateStaticPath(path.relative(realRoot, realFilePath))) {
+                response.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+                response.end("Forbidden");
+                return;
+            }
+            fileExists = fs.statSync(realFilePath).isFile();
+        } catch {
+            fileExists = false;
+        }
         if (!fileExists && !shouldFallbackToIndex(request, requestedPath)) {
             response.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
             response.end("Not found");
             return;
         }
 
-        const finalPath = fileExists ? filePath : path.join(rootDir, fallbackPath);
-        response.writeHead(200, { "Content-Type": contentTypeFor(finalPath) });
-        fs.createReadStream(finalPath).pipe(response);
+        const finalPath = fileExists ? filePath : path.join(resolvedRoot, fallbackPath);
+        let finalRealPath = realFilePath;
+        if (!fileExists) {
+            try {
+                finalRealPath = fs.realpathSync(finalPath);
+            } catch {
+                response.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+                response.end("Not found");
+                return;
+            }
+        }
+        if (!isContainedRealPath(finalRealPath) || isPrivateStaticPath(path.relative(realRoot, finalRealPath))) {
+            response.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+            response.end("Forbidden");
+            return;
+        }
+        const stream = fs.createReadStream(finalRealPath);
+        response.once("close", () => {
+            if (!stream.destroyed) stream.destroy();
+        });
+        stream.once("error", (error) => {
+            if (response.headersSent) {
+                response.destroy(error);
+                return;
+            }
+            response.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
+            response.end("Unable to read file");
+        });
+        stream.once("open", () => {
+            if (response.destroyed) return;
+            response.writeHead(200, { "Content-Type": contentTypeFor(finalPath) });
+            stream.pipe(response);
+        });
     });
 
     return new Promise((resolve, reject) => {
@@ -122,6 +175,7 @@ export function startStaticServer(rootDir, port, options = {}) {
         server.listen(port, "127.0.0.1", () => {
             resolve({
                 close: () => new Promise((done) => server.close(done)),
+                port: server.address().port,
                 getOutput: () => `static server root: ${rootDir}`
             });
         });
@@ -223,63 +277,7 @@ export async function readUiControlStates(page, buttonIds, options = {}) {
             .map(([id, text]) => [String(id), text != null ? String(text) : null])
     );
 
-    return await page.evaluate(({ ids, expectedMap, widthTarget, heightTarget }) => {
-        const layout = window.GM.runtime.state.layout || {};
-        const scale = Number(layout.scale || 1);
-        const panelX = Number(layout.x || 0);
-        const panelY = Number(layout.y || 0);
-        const roomWidth = Number(window.GM.runtime.roomWidth || 0);
-        const roomHeight = Number(window.GM.runtime.roomHeight || 0);
-
-        return ids.map((id) => {
-            const button = window.GM.runtime.state.uiButtons.get(id);
-            if (!button) return null;
-
-            const sourceWidth = Number(button.width || 0);
-            const sourceHeight = Number(button.height || 0);
-            const scaledWidth = sourceWidth * scale;
-            const scaledHeight = sourceHeight * scale;
-            const effectiveWidth = Math.max(sourceWidth, scaledWidth);
-            const effectiveHeight = Math.max(sourceHeight, scaledHeight);
-            const roomX1 = button.x - sourceWidth / 2;
-            const roomY1 = button.y - sourceHeight / 2;
-            const roomX2 = button.x + sourceWidth / 2;
-            const roomY2 = button.y + sourceHeight / 2;
-            const text = String(button.label?.text || "");
-            const expectedText = expectedMap[id];
-            const isTextMatch = expectedText == null || expectedText === "" || expectedText === text;
-            const visible = Boolean(button.visible);
-            const isStable = visible &&
-                roomX1 >= 0 &&
-                roomY1 >= 0 &&
-                roomX2 <= roomWidth &&
-                roomY2 <= roomHeight &&
-                effectiveWidth >= widthTarget &&
-                effectiveHeight >= heightTarget &&
-                isTextMatch;
-
-            return {
-                id,
-                isStable,
-                roomX1,
-                roomY1,
-                roomX2,
-                roomY2,
-                roomWidth,
-                roomHeight,
-                width: scaledWidth,
-                height: scaledHeight,
-                effectiveWidth,
-                effectiveHeight,
-                clickX: panelX + button.x * scale,
-                clickY: panelY + button.y * scale,
-                x: button.x,
-                y: button.y,
-                text,
-                visible
-            };
-        });
-    }, {
+    return await page.evaluate(measureUiControls, {
         ids: normalizedIds,
         expectedMap: expectedTextById,
         widthTarget: minWidth,
@@ -565,24 +563,4 @@ export async function startSmokeServer(target, startPort, paths) {
     throw new Error(`No free smoke-test port found between ${startPort} and ${startPort + 99}.${detail}`);
 }
 
-export async function launchBrowser(chromium) {
-    const attempts = [
-        { channel: "chrome", label: "Chrome" },
-        { channel: "msedge", label: "Microsoft Edge" }
-    ];
-
-    const errors = [];
-    for (const attempt of attempts) {
-        try {
-            const browser = await chromium.launch({
-                channel: attempt.channel,
-                headless: true
-            });
-            return { browser, label: attempt.label };
-        } catch (error) {
-            errors.push(`${attempt.label}: ${error.message}`);
-        }
-    }
-
-    throw new Error(`Browser smoke needs Chrome or Edge installed for playwright-core.\n${errors.join("\n")}`);
-}
+export { launchBrowser } from "./browser-launcher.mjs";

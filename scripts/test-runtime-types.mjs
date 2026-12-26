@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -15,15 +14,14 @@ function fail(message) {
 
 if (!fs.existsSync(TSC_BIN)) fail("TypeScript is not installed for the frontend package.");
 
-const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "gm-phaser4-types-"));
+fs.mkdirSync(path.join(ROOT, "runtime-data"), { recursive: true });
+const tempRoot = fs.mkdtempSync(path.join(ROOT, "runtime-data", "types-check-"));
+try {
 const packagePath = path.join(tempRoot, "node_modules", "phaser4-facade");
 fs.mkdirSync(path.dirname(packagePath), { recursive: true });
-fs.cpSync(PACKAGE_ROOT, packagePath, {
-    recursive: true,
-    filter(source) {
-        return !source.includes(`${path.sep}node_modules${path.sep}`);
-    }
-});
+for (const item of ["package.json", "dist", "types"]) {
+    fs.cpSync(path.join(PACKAGE_ROOT, item), path.join(packagePath, item), { recursive: true });
+}
 
 function writeConsumer(name, source) {
     const filePath = path.join(tempRoot, name);
@@ -116,5 +114,8 @@ if (namespacedOnlyResult.status === 0 || !/Cannot find name ['\"]room_width['\"]
     fail("namespaced-only package consumer unexpectedly exposes legacy room_width types.");
 }
 
-fs.rmSync(tempRoot, { recursive: true, force: true });
+} finally {
+    if (path.dirname(tempRoot) !== path.join(ROOT, "runtime-data")) throw new Error("Unexpected type test root");
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+}
 console.log("[ok] Runtime package TypeScript consumer contracts passed.");

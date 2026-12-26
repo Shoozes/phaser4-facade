@@ -5,6 +5,21 @@ templates. It owns lifecycle, room sizing, input, entities, drawing, UI
 toolkit helpers, transitions, and compatibility aliases. It does not own game
 images or consumer-specific content.
 
+## Lifecycle ownership
+
+Use `create` for owned resources and entities, `input` for pressed/released
+edges once per rendered frame, `step(gm, deltaSeconds)` for simulation, `draw`
+for presentation, and `layout` for viewport-dependent positions. Fruit Shot's
+three implementations demonstrate this separation. Never poll transient input
+in a fixed-step callback: a rendered frame can have zero simulation steps.
+Nested entity creation/destruction restores its caller's implicit instance;
+passing an instance from a different runtime cannot mutate it through alarms
+or destruction. Errors from entity step/alarm/draw retain the failing identity.
+
+Dispose consumer listeners and resources on shutdown. Phaser game destruction
+is asynchronous: wait for its destroy event before starting another game in
+the same runtime; do not overwrite the active game handle during teardown.
+
 ## Vite or npm module
 
 Install Phaser and the facade in the consuming app, then import the facade once
@@ -117,8 +132,9 @@ the compiler is optional and belongs to source-authoring workflows.
 
 ## Browser global
 
-For a released consumer, load Phaser first, then the versioned global artifact
-from the selected delivery channel:
+For development, load Phaser first, then the global artifact. This `@main`
+example is mutable. For a release, replace it with the exact qualified commit
+or serve the verified bundle included with your package:
 
 ```html
 <script src="https://cdn.jsdelivr.net/gh/phaserjs/phaser@v4.2.1/dist/phaser.min.js"></script>

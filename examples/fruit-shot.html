@@ -353,12 +353,18 @@
                     game.canShoot = true;
                 }
 
-                function stepGame(deltaSeconds) {
+                proof.forceGameOver = () => { game.gameOver = true; game.canShoot = false; };
+
+                function inputGame() {
                     if (game.gameOver) {
-                        if (GM.input.pointerPressed(GM.pointer.LEFT) || GM.input.keyPressed(GM.key.SPACE) || GM.input.keyPressed(GM.key.ENTER)) resetGame(true);
+                        if (GM.input.pointerReleased(GM.pointer.LEFT) || GM.input.keyPressed(GM.key.SPACE) || GM.input.keyPressed(GM.key.ENTER)) resetGame(true);
                         return;
                     }
                     if (game.canShoot && (GM.input.pointerReleased(GM.pointer.LEFT) || GM.input.keyPressed(GM.key.SPACE))) fire();
+                }
+
+                function stepGame(deltaSeconds) {
+                    if (game.gameOver) return;
                     game.spawnAge += deltaSeconds;
                     if (game.spawnAge >= 2.6 && game.targets.length < 6) {
                         game.spawnAge = 0;
@@ -489,6 +495,7 @@
                         updatePixelPresentation();
                         proof.phase = "running";
                     },
+                    input: inputGame,
                     step: function (_gm, deltaSeconds) {
                         proof.frames += 1;
                         proof.fixedStepsSeen = proof.fixedStepsSeen || Number.isFinite(deltaSeconds) && deltaSeconds > 0;

@@ -150,7 +150,8 @@ export function createRuntimeButtonClass(Phaser) {
                 consumeInputEvent(pointer, event);
                 const samePointer = this.activePointerId !== null && this.activePointerId === pointerGateKey(pointer);
                 if (!samePointer) return;
-                const canPress = samePointer && this.down && !this.api.input_blocked() && !this.api.curtain_active();
+                const cancelled = Boolean(/** @type {{ wasCanceled?: boolean }} */ (pointer)?.wasCanceled);
+                const canPress = samePointer && !cancelled && this.down && !this.api.input_blocked() && !this.api.curtain_active();
                 this.down = false;
                 this.activePointerId = null;
                 if (!canPress) return;

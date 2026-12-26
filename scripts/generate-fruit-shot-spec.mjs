@@ -37,7 +37,10 @@ if (start < 0 || end < 0 || end < start) {
     throw new Error("fruit-shot-grout13.html is missing the fruit-shot-spec markers or shared GAME config import.");
 }
 const next = html.slice(0, start) + formatGameBlock() + html.slice(end + END.length);
-if (next !== html) fs.writeFileSync(TARGET, next);
+if (next !== html) {
+    if (process.argv.includes("--check")) throw new Error("Fruit Shot generated output drift; run npm run generate.");
+    fs.writeFileSync(TARGET, next);
+}
 
 const written = fs.readFileSync(TARGET, "utf8");
 assert.ok(written.includes(`floorY: ${DEFAULT_FRUIT_SHOT.floorY}`));

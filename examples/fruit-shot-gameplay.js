@@ -240,12 +240,18 @@ export function startFruitShotGame({ GM, bridge, proof, renderType, setStatus, f
         state.canShoot = true;
     }
 
-    function stepGame(deltaSeconds) {
+    proof.forceGameOver = () => { state.gameOver = true; state.canShoot = false; };
+
+    function inputGame() {
         if (state.gameOver) {
             if (GM.input.pointerReleased(GM.pointer.LEFT) || GM.input.keyPressed(GM.key.SPACE) || GM.input.keyPressed(GM.key.ENTER)) resetGame(true);
             return;
         }
         if (state.canShoot && (GM.input.pointerReleased(GM.pointer.LEFT) || GM.input.keyPressed(GM.key.SPACE))) fire();
+    }
+
+    function stepGame(deltaSeconds) {
+        if (state.gameOver) return;
         state.spawnAge += deltaSeconds;
         if (state.spawnAge >= 2.8 && state.targets.length < 7) {
             state.spawnAge = 0;
@@ -368,6 +374,7 @@ export function startFruitShotGame({ GM, bridge, proof, renderType, setStatus, f
             updatePixelPresentation();
             proof.phase = "running";
         },
+        input: inputGame,
         step(_api, deltaSeconds) {
             proof.frames += 1;
             proof.fixedSteps += 1;

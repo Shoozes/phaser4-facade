@@ -51,6 +51,17 @@ the game canvas page.
   over HTTP; a direct file open shows a clear server instruction instead of
   attempting an unsafe module load.
 
+All three implementations consume fire and restart edges in `input()`, once per
+rendered frame. Their fixed `step()` callbacks own movement, spawning,
+collisions and timers. A zero-step frame still consumes input; catch-up steps
+cannot multiply an edge. Pointer cancellation abandons an aimed shot. Run
+`node scripts/qualify-local.mjs` to exercise natural, zero-step and catch-up
+cadence in explicitly selected Chrome and Edge lanes.
+
+The modular source tree includes `fruit-shot/art.js`; copy it with the HTML,
+launcher and gameplay module. `prototype-module.html` supplies a Phaser import
+map for HTTP use; installed Vite consumers resolve the same peer through npm.
+
 All Fruit Shot variants use 4x authored pixel source cells for glyphs and
 fruit frames, native frame dimensions, nearest-neighbor rendering, source-pixel
 coordinate snapping, and no arbitrary sprite rotation. The preferred Grout13

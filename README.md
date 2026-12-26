@@ -121,7 +121,7 @@ Bridge artifacts are separate from the core files:
 
 ## Verification
 
-Run from this package:
+Run from the complete canonical maintainer checkout:
 
 ```powershell
 npm ci
@@ -129,12 +129,15 @@ npm run verify
 npm run pack:check
 ```
 
-`verify` builds the core and bridge artifacts, checks package exports and
-syntax, checks deterministic dist reproducibility, runs text/sprite and bridge
+`verify` checks the existing core and bridge artifacts without rewriting them,
+checks package exports, syntax and deterministic dist reproducibility, runs text/sprite and bridge
 contract tests including primitive/display-size coverage, compiles TypeScript
 consumers, runs the packed browser matrix, and runs the deterministic soak.
 The repository is locally qualified; npm publication, tags, and hosted CI are
 separate release decisions.
+
+After an intentional source change, run `npm run generate` before verification.
+The flattened buyer runtime does not include these maintainer commands.
 
 ## Examples
 
@@ -154,3 +157,34 @@ separate release decisions.
 that need safe-area overlays or deliberate scroll regions. The canonical
 all-canvas examples use `host: "fullscreen"` and contain no linked stylesheet
 or visible DOM UI outside the Phaser canvas.
+
+## Local verification lanes
+
+From this canonical checkout run `npm ci` (Node 22.12 or newer), and install
+Google Chrome and Microsoft Edge for the two branded Playwright lanes. Browser
+binaries are separate from `playwright-core`; `npx playwright-core install chrome
+msedge` can install them when authorized. An unavailable requested lane fails.
+
+- `npm run generate`: intentionally rebuild runtime artifacts and generated examples.
+- `npm run verify:fast`: local structural, unit, type, and loopback-server checks;
+  no browser launch or dependency installation.
+- `npm run verify:generated`: compare a disposable build and generated examples
+  without rewriting accepted files (text line endings are normalized).
+- `$env:SMOKE_BROWSER='chrome'; npm run verify:browser`: installed consumer and
+  browser checks; repeat with `edge`. Browser logs name the requested lane,
+  actual executable, channel and version. Unset selection allows convenience
+  fallback only; it does not qualify both browsers.
+- `node scripts/qualify-local.mjs`: source-hashed Chrome/Edge Fruit Shot natural,
+  zero-step and catch-up input checks plus CSS hit geometry at DPR 1-3.
+- `npm run pack:check`: one aggregate verification followed by npm package dry-run.
+
+Browser consumer installation may access npm. Run dependency setup before an
+offline check; retain exact versions from package-lock.json. Qualification
+receipts under runtime-data/qualification bind commands, exits, dependency
+versions and source hashes; a dirty checkout receipt is candidate evidence,
+not a published revision. Preserve failures until resolved. Private-template
+integration and extracted buyer ZIP checks are additional consumer gates.
+
+Development CDN URLs using `@main` are mutable examples, not release pins.
+Release dependencies must identify the qualified revision or ship the tested
+implementation locally. Keep Grout13 optional and separately identified.

@@ -56,6 +56,7 @@ import {
     drawRuntimeInstances,
     findRuntimeInstance,
     runtimeInstanceExists,
+    runtimeInstanceErrorContext,
     setRuntimeAlarm,
     stepRuntimeInstances
 } from "./core/entity.js";
@@ -444,6 +445,7 @@ export function installGMRuntime(root, Phaser) {
          * @param {string} phase
          */
         function runGameStep(deltaSec, phase) {
+            state.instanceError = null;
             try {
                 if (typeof cfg.step === "function") cfg.step(api, deltaSec);
                 api.stepInstances();
@@ -453,8 +455,7 @@ export function installGMRuntime(root, Phaser) {
                         phase,
                         frame: state.frameId,
                         time: state.currentTime,
-                        instanceId: state.currentInstance ? state.currentInstance.id : null,
-                        objectDefinition: state.currentInstance ? state.currentInstance.object_index : null
+                        ...runtimeInstanceErrorContext(state, error)
                     });
                 }
                 throw error;
@@ -661,10 +662,18 @@ export function installGMRuntime(root, Phaser) {
                 onRuntimeEvent(state, scene.input, "pointerup", (
                     /** @param {any} pointer */
                     (pointer) => {
-                    trackPointer(pointer, { released: true });
+                    const record = trackPointer(pointer, { released: true });
                     api.updatePointer(pointer);
                     const button = buttonFromPointer(pointer);
                     state.mouse.down[button] = false;
+                    // Phaser routes native touchcancel through pointerup.
+                    if (pointer.wasCanceled) {
+                        api.release_pointer(pointer, undefined, true);
+                        if (record) { record.released = false; record.active = false; }
+                        state.mouse.pressed[button] = false;
+                        state.mouse.released[button] = false;
+                        return;
+                    }
                     state.mouse.released[button] = true;
                     if (api.input_blocked()) {
                         api.release_pointer(pointer, undefined, api.curtain_active());
@@ -1056,13 +1065,14 @@ export function installGMRuntime(root, Phaser) {
                     api.beginDraw();
 
                     beginRuntimePerfSection(state, "draw");
+                    state.instanceError = null;
                     try {
                         if (typeof cfg.draw === "function") cfg.draw(api);
                         selectWorldLayer("world");
                         api.drawInstances();
                     } catch (error) {
                         if (typeof cfg.onError === "function") {
-                            cfg.onError(error, { phase: "draw", frame: state.frameId, time: state.currentTime });
+                            cfg.onError(error, { phase: "draw", frame: state.frameId, time: state.currentTime, ...runtimeInstanceErrorContext(state, error) });
                         }
                         throw error;
                     } finally {

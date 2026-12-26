@@ -196,12 +196,16 @@ function shoot(x,y){
 function input(){
   const p=GM.input.primaryPointer();
   if(state.gameOver){
-    if(p?.released || GM.input.keyPressed(GM.key.SPACE) || GM.input.keyPressed(GM.key.ENTER)) reset(true);
+    if(GM.input.pointerReleased(GM.pointer.LEFT) || GM.input.keyPressed(GM.key.SPACE) || GM.input.keyPressed(GM.key.ENTER)) reset(true);
     return;
   }
   if(state.canShoot && p?.pressed && !state.aim.active){
     state.aim={active:true,id:p.id,x:p.roomX,y:p.roomY};
     GM.input.capturePrimary("aim");
+  }
+  if(state.aim.active && (!p || p.id!==state.aim.id || GM.input.primaryPointer()?.owner!=="aim")){
+    GM.input.releasePrimary("aim");
+    state.aim.active=false;
   }
   if(state.aim.active && p && p.id===state.aim.id){
     state.aim.x=p.roomX; state.aim.y=p.roomY;
@@ -215,7 +219,6 @@ function input(){
 }
 
 function step(dt){
-  input();
   for(const b of state.balls) if(b.alive) move(b,dt);
 
   for(let i=0;i<state.balls.length;i++){
@@ -366,7 +369,7 @@ GM.app.start({
   renderResolution:"auto",maxRenderResolution:3,
   stage:false,curtain:false,globals:false,drawValidation:"report",layerAssertions:true,type:renderType,
   background:"#11131f",
-  create,step:(_gm,dt)=>step(dt),draw:drawFrame,
+  create,input,step:(_gm,dt)=>step(dt),draw:drawFrame,
   ui(){
     if(!state.gameOver) return;
     GM.ui.buttonCenter(360,410,220,58,"PLAY AGAIN",reset,{

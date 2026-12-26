@@ -13,6 +13,38 @@ const PROTECTED_CREATE_KEYS = new Set([
 ]);
 const BLOCKED_CREATE_KEYS = new Set(["__proto__", "prototype", "constructor"]);
 
+/** Restore the caller even when nested lifecycle work throws.
+ * @param {any} state
+ * @param {any} inst
+ * @param {() => any} callback
+ */
+function inInstance(state, inst, callback) {
+    const previous = state.currentInstance;
+    if (!previous) state.instanceError = null;
+    state.currentInstance = inst;
+    try {
+        return callback();
+    } catch (error) {
+        if (state.instanceError?.error !== error) {
+            state.instanceError = { error, instanceId: inst.id, objectDefinition: inst.object_index };
+        }
+        throw error;
+    } finally {
+        state.currentInstance = previous;
+    }
+}
+
+/** Read captured identity without leaking an earlier, caught failure.
+ * @param {any} state
+ * @param {unknown} error
+ */
+export function runtimeInstanceErrorContext(state, error) {
+    const failure = state.instanceError;
+    return failure && failure.error === error
+        ? { instanceId: failure.instanceId, objectDefinition: failure.objectDefinition }
+        : { instanceId: null, objectDefinition: null };
+}
+
 /**
  * @param {any} state
  * @param {any} target
@@ -74,14 +106,13 @@ export function stepRuntimeInstances(state, api) {
     try {
         for (const inst of snapshot) {
             if (!inst.__active) continue;
-            state.currentInstance = inst;
-            // GameMaker alarms are evaluated at the start of an instance step.
-            stepRuntimeAlarms(state, api, inst);
-            if (!inst.__active) continue;
-            if (typeof inst.step === "function") inst.step.call(inst, api);
+            inInstance(state, inst, () => {
+                // GameMaker alarms are evaluated at the start of an instance step.
+                stepRuntimeAlarms(state, api, inst);
+                if (inst.__active && typeof inst.step === "function") inst.step.call(inst, api);
+            });
         }
     } finally {
-        state.currentInstance = null;
         state.instances = state.instances.filter((/** @type {any} */ inst) => inst.__active);
     }
 }
@@ -103,16 +134,15 @@ export function drawRuntimeInstances(state, api) {
                     ? state.layerRegistry.get(layerName)
                     : undefined);
             if (typeof api.render_layer === "function") api.render_layer(layerName, depth);
-            state.currentInstance = inst;
             try {
-                if (typeof inst.draw === "function") inst.draw.call(inst, api);
+                inInstance(state, inst, () => {
+                    if (typeof inst.draw === "function") inst.draw.call(inst, api);
+                });
             } finally {
-                state.currentInstance = null;
                 if (typeof api.render_layer === "function") api.render_layer(previousLayer);
             }
         }
     } finally {
-        state.currentInstance = null;
         if (typeof api.render_layer === "function" && state.activeWorldLayer !== previousLayer) {
             api.render_layer(previousLayer);
         }
@@ -165,15 +195,14 @@ export function createRuntimeInstance(state, api, x, y, layer, objectDef, create
 
     state.instances.push(inst);
 
-    state.currentInstance = inst;
     try {
-        if (typeof inst.create === "function") inst.create.call(inst, api);
+        inInstance(state, inst, () => {
+            if (typeof inst.create === "function") inst.create.call(inst, api);
+        });
     } catch (error) {
         inst.__active = false;
         state.instances = state.instances.filter((/** @type {any} */ item) => item !== inst);
         throw error;
-    } finally {
-        state.currentInstance = null;
     }
 
     return inst;
@@ -189,7 +218,9 @@ export function destroyRuntimeInstance(state, api, inst) {
     if (!isOwnedRuntimeInstance(state, target)) return;
     if (target.__active === false) return;
     target.__active = false;
-    if (typeof target.destroy === "function") target.destroy.call(target, api);
+    inInstance(state, target, () => {
+        if (typeof target.destroy === "function") target.destroy.call(target, api);
+    });
 }
 
 /**
@@ -229,7 +260,7 @@ export function findRuntimeInstance(state, objectDef, index) {
  */
 export function setRuntimeAlarm(state, index, frames, inst) {
     const target = inst || state.currentInstance;
-    if (!target) return;
+    if (!isOwnedRuntimeInstance(state, target)) return;
     const numericIndex = Number(index);
     if (!Number.isInteger(numericIndex) || numericIndex < 0 || numericIndex >= ALARM_COUNT) return;
     const numericFrames = Number(frames);

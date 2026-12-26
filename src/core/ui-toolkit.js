@@ -387,6 +387,10 @@ export function createUiToolkit() {
          */
         const onPointerUp = (pointer, localX, localY, event) => {
             consumeInputEvent(pointer, event);
+            if (/** @type {{ wasCanceled?: boolean }} */ (pointer)?.wasCanceled) {
+                onPointerOut(pointer, localX, localY, event);
+                return;
+            }
             const samePointer = activePointerId !== null && activePointerId === pointerGateKey(pointer);
             if (!samePointer) return;
             activePointerId = null;

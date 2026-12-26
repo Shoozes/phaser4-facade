@@ -6,7 +6,7 @@ import { bundleRuntimeSource } from "./esbuild-runtime.mjs";
 import { minifyJavaScript } from "./runtime-minifier.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const DIST = path.join(ROOT, "dist");
+const DIST = process.env.FACADE_DIST_ROOT ? path.resolve(process.env.FACADE_DIST_ROOT) : path.join(ROOT, "dist");
 const moduleEntry = fs.readFileSync(path.join(ROOT, "src", "index.grout13.js"), "utf8");
 const globalEntry = fs.readFileSync(path.join(ROOT, "src", "index.grout13.global.js"), "utf8");
 
