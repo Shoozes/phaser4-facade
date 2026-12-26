@@ -41,6 +41,12 @@ new Phaser.Game({type:Phaser.CANVAS,parent:'game',width:320*${dpr},height:240*${
         result = await measure();
         assert.equal(result.width, 48);
         assert.equal(result.isStable, true);
+        // setInteractive queues the zone until pre-update, even when its bounds are already stable.
+        await page.mouse.move(result.clickX, result.clickY);
+        await page.waitForFunction(() => {
+            const input = window.GM.runtime.scene.input;
+            return input.hitTestPointer(input.activePointer).includes(window.button.hitZone);
+        }, null, { timeout: 5000 });
         await page.mouse.click(result.clickX, result.clickY);
         assert.equal(await page.evaluate(() => window.hits), 1, "Measured center hits actual Phaser zone");
         await page.evaluate(() => {
